@@ -61,6 +61,9 @@ public:
 private:
     void Init(Moc* moc);
 
+    // 每帧一次把全部 drawable 顶点拼入共享 VBO（替代逐 drawable 上传）
+    void UploadAllVertices(Moc* moc);
+
     void DrawTexture(int drawableIndex, int texNo, const std::array<float, 4>& screenColor, const uint16_t* indices,
                      int indexCount, const float* vertices, int vertexFloatCount, const float* uvs,
                      int uvFloatCount, float opacity, int compositionType,
@@ -83,12 +86,15 @@ private:
 
     struct DrawObject {
         GLuint vao;
-        GLuint vbo;
         GLuint uvbo;
         GLuint ebo;
+        size_t vertexByteOffset;   // 顶点在共享 VBO 中的字节偏移
     };
 
     std::vector<DrawObject> mDrawObjects;
+    GLuint mSharedVertexVbo = 0;       // 共享顶点 VBO（所有 drawable 顶点集中存放）
+    size_t mSharedVertexVboBytes = 0;  // 共享 VBO 总字节数
+    std::vector<float> mStagingVertices;  // 顶点上传暂存区（复用，避免每帧分配）
     std::array<float, 16> mMatrix4x4{};
     std::array<float, 16> mClipMatrix{};
     bool mCulling = true;
