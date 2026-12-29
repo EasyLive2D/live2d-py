@@ -33,7 +33,7 @@ Code example: [examples](./examples/)
 
 Documentation：[Wiki](https://github.com/EasyLive2D/live2d-py/wiki)
 
-Guide for dev：[CONTRIBUTING](./CONTRIBUTING.md)
+[Development guide](./CONTRIBUTING.en.md) · [Code review guidelines (Chinese)](./CODE_REVIEW.md)
 
 ## Compatible UI Libraries
 Theoretically compatible with all UI libraries that can use OpenGL for rendering: Pygame / PyQt5 / PySide2 / PySide6 / GLFW / pyopengltk / FreeGlut / Qfluentwidgets... An optional Vulkan backend is also available (disabled by default; initialize explicitly via `vkInit`).

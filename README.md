@@ -33,7 +33,7 @@
 
 详细使用文档：[Wiki](https://github.com/EasyLive2D/live2d-py/wiki)
 
-修改和开发：[CONTRIBUTING](./CONTRIBUTING.md)
+[开发指南](./CONTRIBUTING.md) · [代码审查规范](./CODE_REVIEW.md)
 
 ## 兼容UI库
 
