@@ -51,19 +51,30 @@ void GLRenderer::Init(Moc* moc) {
 
     const int drawableCount = moc->GetDrawableCount();
     mDrawObjects.resize(drawableCount, {});
-    GLuint vao, vbo, uvbo, ebo, vertexFloatCount, indexCount;
 
-    for (int i = 0; i < drawableCount; i ++) {
-        vertexFloatCount = moc->GetDrawableVertexCount(i) * 2;
+    // 共享顶点 VBO：一次分配，容纳所有 drawable 的顶点
+    // （每帧一次 glBufferSubData 整块上传，替代逐 drawable 上传，减少驱动调用次数）
+    mSharedVertexVboBytes = 0;
+    for (int i = 0; i < drawableCount; i++)
+        mSharedVertexVboBytes += moc->GetDrawableVertexCount(i) * 2 * sizeof(float);
+    glGenBuffers(1, &mSharedVertexVbo);
+    glBindBuffer(GL_ARRAY_BUFFER, mSharedVertexVbo);
+    glBufferData(GL_ARRAY_BUFFER, mSharedVertexVboBytes, nullptr, GL_DYNAMIC_DRAW);
+    mStagingVertices.reserve(mSharedVertexVboBytes / sizeof(float));
+
+    GLuint vao, uvbo, ebo, indexCount;
+    size_t byteOffset = 0;
+
+    for (int i = 0; i < drawableCount; i++) {
+        const int vertexFloatCount = moc->GetDrawableVertexCount(i) * 2;
         indexCount = moc->GetDrawableVertexIndexCount(i);
         glGenVertexArrays(1, &vao);
         glBindVertexArray(vao);
 
-        // Position VBO (location 0)
-        glGenBuffers(1, &vbo);
-        glBindBuffer(GL_ARRAY_BUFFER, vbo);
-        glBufferData(GL_ARRAY_BUFFER, vertexFloatCount * sizeof(float), nullptr, GL_DYNAMIC_DRAW);
-        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, 0);
+        // Position attribute (location 0)：指向共享 VBO 中本 drawable 的偏移
+        glBindBuffer(GL_ARRAY_BUFFER, mSharedVertexVbo);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0,
+                              reinterpret_cast<const void*>(byteOffset));
         glEnableVertexAttribArray(0);
 
         // UV VBO (location 1)
@@ -80,12 +91,15 @@ void GLRenderer::Init(Moc* moc) {
             GL_ELEMENT_ARRAY_BUFFER, indexCount * sizeof(uint16_t), moc->GetDrawableVertexIndices(i), GL_STATIC_DRAW);
         
         mDrawObjects[i].vao = vao;
-        mDrawObjects[i].vbo = vbo;
         mDrawObjects[i].uvbo = uvbo;
         mDrawObjects[i].ebo = ebo;
+        mDrawObjects[i].vertexByteOffset = byteOffset;
+
+        byteOffset += vertexFloatCount * sizeof(float);
 
         glBindVertexArray(0);
     }
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
 }
 
 GLRenderer::~GLRenderer() {
@@ -99,10 +113,11 @@ GLRenderer::~GLRenderer() {
         glDeleteTextures(1, &mFramebufferTexture);
     for (auto& it : mDrawObjects) {
         glDeleteVertexArrays(1, &it.vao);
-        glDeleteBuffers(1, &it.vbo);
         glDeleteBuffers(1, &it.uvbo);
         glDeleteBuffers(1, &it.ebo);
     }
+    if (mSharedVertexVbo)
+        glDeleteBuffers(1, &mSharedVertexVbo);
     for (auto t : mTextures)
         if (t)
             glDeleteTextures(1, &t);
@@ -424,8 +439,7 @@ void GLRenderer::DrawTexture(int drawbaleIndex, int texNo, const std::array<floa
 
     auto& drawObject = mDrawObjects[drawbaleIndex];
     glBindVertexArray(drawObject.vao);
-    glBindBuffer(GL_ARRAY_BUFFER, drawObject.vbo);
-    glBufferSubData(GL_ARRAY_BUFFER, 0, vertexFloatCount * sizeof(float), vertices);
+    // 顶点已在 PreDraw 的 UploadAllVertices 中一次性上传到共享 VBO，此处直接绘制
 
     glDrawElements(GL_TRIANGLES, (GLsizei)indexCount, GL_UNSIGNED_SHORT, 0);
 }
@@ -435,7 +449,33 @@ void GLRenderer::Resize(int w, int h) {
     (void)h;
 }
 
+// 每帧一次把全部 drawable 顶点拼进共享 VBO。
+// 调用时机：PreDraw 开头（Moc::Update 之后、任何绘制之前），
+// mask 渲染与正常绘制共用这一份上传。
+void GLRenderer::UploadAllVertices(Moc* moc) {
+    if (mSharedVertexVbo == 0 || mSharedVertexVboBytes == 0)
+        return;
+
+    mStagingVertices.resize(mSharedVertexVboBytes / sizeof(float));
+    const int drawableCount = moc->GetDrawableCount();
+    for (int i = 0; i < drawableCount; i++) {
+        const int vertexFloatCount = moc->GetDrawableVertexCount(i) * 2;
+        const float* verts = moc->GetDrawableVertices(i);
+        if (verts && vertexFloatCount > 0) {
+            std::memcpy(mStagingVertices.data() + mDrawObjects[i].vertexByteOffset / sizeof(float),
+                        verts, vertexFloatCount * sizeof(float));
+        }
+    }
+
+    glBindBuffer(GL_ARRAY_BUFFER, mSharedVertexVbo);
+    // orphan：丢弃旧存储，避免与上一帧仍在读取的 GPU 隐式同步（动态 VBO 标准做法）
+    glBufferData(GL_ARRAY_BUFFER, mSharedVertexVboBytes, nullptr, GL_DYNAMIC_DRAW);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, mSharedVertexVboBytes, mStagingVertices.data());
+}
+
 void GLRenderer::PreDraw(Moc* moc) {
+    // 先于 mask 渲染上传全部顶点（Moc::Update 已算出当帧顶点）
+    UploadAllVertices(moc);
     if (mClipManager) {
         SetupDraw(moc);
         mClipManager->SetupClip(moc);
